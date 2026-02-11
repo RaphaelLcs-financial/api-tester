@@ -5,6 +5,17 @@ const path = require('path');
 const { program } = require('commander');
 const chalk = require('chalk');
 const axios = require('axios');
+const {
+  replaceEnvVarsDeep,
+  DataExtractor,
+  DataStore,
+  createRetryStrategy
+} = require('./data-manager.js');
+const {
+  generateHtmlReport,
+  generateJUnitReport,
+  generateJsonReport
+} = require('./reporter.js');
 
 // 默认配置文件
 const DEFAULT_CONFIG = './api-tests.json';
@@ -29,42 +40,51 @@ function loadConfig(configPath) {
 }
 
 // 执行单个 API 请求
-async function executeRequest(request) {
+async function executeRequest(request, retryOptions = null) {
   const startTime = Date.now();
-  
-  try {
-    const response = await axios({
-      method: request.method || 'GET',
-      url: request.url,
-      headers: request.headers || {},
-      data: request.data,
-      params: request.params,
-      timeout: request.timeout || 30000,
-      validateStatus: () => true // 不自动抛出错误
-    });
-    
-    const duration = Date.now() - startTime;
-    
-    return {
-      success: true,
-      status: response.status,
-      duration,
-      headers: response.headers,
-      data: response.data
-    };
-  } catch (error) {
-    const duration = Date.now() - startTime;
-    
-    return {
-      success: false,
-      duration,
-      error: error.message,
-      details: error.response ? {
-        status: error.response.status,
-        data: error.response.data
-      } : null
-    };
+
+  const requestFn = async () => {
+    try {
+      const response = await axios({
+        method: request.method || 'GET',
+        url: request.url,
+        headers: request.headers || {},
+        data: request.data,
+        params: request.params,
+        timeout: request.timeout || 30000,
+        validateStatus: () => true // 不自动抛出错误
+      });
+
+      const duration = Date.now() - startTime;
+
+      return {
+        success: true,
+        status: response.status,
+        duration,
+        headers: response.headers,
+        data: response.data
+      };
+    } catch (error) {
+      const duration = Date.now() - startTime;
+
+      return {
+        success: false,
+        duration,
+        error: error.message,
+        details: error.response ? {
+          status: error.response.status,
+          data: error.response.data
+        } : null
+      };
+    }
+  };
+
+  if (retryOptions) {
+    const retry = createRetryStrategy(retryOptions);
+    return await retry(requestFn);
   }
+
+  return await requestFn();
 }
 
 // 验证响应
@@ -187,33 +207,78 @@ function printRequestResult(request, result, validations, verbose) {
 // 执行测试
 async function runTests(requests, options) {
   console.log(chalk.yellow(`\n执行 ${requests.length} 个测试...\n`));
-  
+
   const results = [];
-  
+
+  // 初始化数据存储
+  const dataStore = new DataStore();
+
+  // 初始化数据提取器
+  const dataExtractor = new DataExtractor();
+
+  // 设置数据提取规则
+  for (const request of requests) {
+    if (request.extract) {
+      dataExtractor.addExtractions(request.name || request.url, request.extract);
+    }
+  }
+
+  // 执行测试
   for (const request of requests) {
     // 跳过禁用的测试
     if (request.disabled) {
       console.log(chalk.gray(`⊘ ${request.name || request.url} (已禁用)`));
       continue;
     }
-    
-    const result = await executeRequest(request);
-    const validations = validateResponse(result, request);
-    const passed = printRequestResult(request, result, validations, options.verbose);
-    
+
+    // 替换环境变量和提取的数据
+    let processedRequest = replaceEnvVarsDeep(request);
+    processedRequest = dataExtractor.replaceInRequest(processedRequest, dataStore.getAll());
+
+    // 准备重试选项
+    let retryOptions = null;
+    if (request.retry) {
+      retryOptions = {
+        maxRetries: request.retry.maxRetries || 3,
+        retryDelay: request.retry.delay || 1000,
+        backoffMultiplier: request.retry.backoffMultiplier || 2
+      };
+    }
+
+    const result = await executeRequest(processedRequest, retryOptions);
+    const validations = validateResponse(result, processedRequest);
+    const passed = printRequestResult(processedRequest, result, validations, options.verbose);
+
+    // 提取数据
+    const extracted = dataExtractor.extract(processedRequest.name || processedRequest.url, result);
+    for (const [key, value] of Object.entries(extracted)) {
+      dataStore.set(key, value);
+    }
+
     results.push({
-      request,
+      request: processedRequest,
       result,
       validations,
-      passed
+      passed,
+      extracted
     });
-    
+
     // 详细输出
     if (options.verbose && result.success) {
       console.log(chalk.gray(`  响应:`, JSON.stringify(result.data, null, 2).split('\n').map(l => '    ' + l).join('\n')));
     }
+
+    // 显示提取的数据
+    if (Object.keys(extracted).length > 0) {
+      console.log(chalk.gray(`  提取数据: ${JSON.stringify(extracted)}`));
+    }
+
+    // 延迟
+    if (options.delay) {
+      await new Promise(resolve => setTimeout(resolve, options.delay));
+    }
   }
-  
+
   return results;
 }
 
@@ -291,13 +356,18 @@ program
   .option('-c, --config <path>', '配置文件路径', DEFAULT_CONFIG)
   .option('-v, --verbose', '详细输出')
   .option('-r, --request <name>', '只执行指定请求')
+  .option('-d, --delay <ms>', '请求延迟（毫秒）', parseInt)
+  .option('--report <format>', '生成报告（html/junit/json）')
+  .option('--output <path>', '报告输出路径')
   .description('执行 API 测试')
   .action(async (options) => {
+    const startTime = Date.now();
+
     const config = loadConfig(options.config);
-    
+
     // 构建请求列表
     let requests = config.requests || [];
-    
+
     // 添加 baseUrl
     if (config.baseUrl) {
       requests = requests.map(r => ({
@@ -305,28 +375,67 @@ program
         url: r.url.startsWith('http') ? r.url : config.baseUrl + r.url
       }));
     }
-    
+
     // 过滤指定请求
     if (options.request) {
       requests = requests.filter(r => r.name === options.request || r.url.includes(options.request));
     }
-    
+
     if (requests.length === 0) {
       console.log(chalk.yellow('没有找到要执行的请求'));
       process.exit(0);
     }
-    
+
     // 执行测试
     const results = await runTests(requests, options);
-    
+
+    const duration = Date.now() - startTime;
+
     // 统计
     const executed = results.length;
     const passed = results.filter(r => r.passed).length;
     const failed = executed - passed;
-    
+
     console.log(chalk.cyan(`\n${'='.repeat(50)}`));
-    console.log(chalk.cyan(`总计: ${executed} | 通过: ${chalk.green(passed)} | 失败: ${chalk.red(failed)}`));
-    
+    console.log(chalk.cyan(`总计: ${executed} | 通过: ${chalk.green(passed)} | 失败: ${chalk.red(failed)} | 耗时: ${duration}ms`));
+
+    // 生成报告
+    if (options.report) {
+      const reportPath = options.output || `report.${options.report}`;
+      let reportContent;
+
+      switch (options.report.toLowerCase()) {
+        case 'html':
+          reportContent = generateHtmlReport(results, {
+            title: 'API 测试报告',
+            timestamp: new Date().toISOString(),
+            duration
+          });
+          break;
+        case 'junit':
+          reportContent = generateJUnitReport(results, {
+            name: 'API Tests',
+            timestamp: new Date().toISOString(),
+            time: duration / 1000
+          });
+          break;
+        case 'json':
+          reportContent = generateJsonReport(results, {
+            title: 'API 测试报告',
+            timestamp: new Date().toISOString(),
+            duration
+          });
+          break;
+        default:
+          console.log(chalk.red(`不支持的报告格式: ${options.report}`));
+          console.log(chalk.gray('支持的格式: html, junit, json'));
+          process.exit(1);
+      }
+
+      fs.writeFileSync(reportPath, reportContent, 'utf-8');
+      console.log(chalk.green(`\n✓ 报告已生成: ${reportPath}`));
+    }
+
     if (failed === 0) {
       console.log(chalk.green('\n✓ 所有测试通过\n'));
       process.exit(0);

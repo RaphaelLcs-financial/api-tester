@@ -12,6 +12,11 @@
 - **灵活请求**：支持所有 HTTP 方法
 - **详细输出**：清晰的测试结果和错误信息
 - **批量执行**：一次执行多个 API 测试
+- **环境变量**：支持 $VAR 和 ${VAR} 格式（新）
+- **数据提取**：从前置测试提取数据传递给后续测试（新）
+- **重试机制**：支持指数退避重试策略（新）
+- **测试报告**：生成 HTML/JUnit/JSON 格式报告（新）
+- **请求延迟**：控制请求间隔（新）
 
 ## 📦 安装
 
@@ -87,6 +92,23 @@ api-test run --config /path/to/config.json
 | `schema` | object | ❌ | 响应体类型验证 |
 | `validate` | function | ❌ | 自定义验证函数 |
 | `disabled` | boolean | ❌ | 禁用此测试 |
+| `extract` | array | ❌ | 数据提取规则（新） |
+| `retry` | object | ❌ | 重试策略（新） |
+
+### 数据提取配置
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `name` | string | 提取的变量名 |
+| `path` | string | 数据路径（点表示法，如 "data.id"） |
+
+### 重试配置
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `maxRetries` | number | 最大重试次数（默认：3） |
+| `delay` | number | 初始延迟毫秒数（默认：1000） |
+| `backoffMultiplier` | number | 退避倍数（默认：2） |
 
 ## 🎯 验证方式
 
@@ -141,6 +163,107 @@ api-test run --config /path/to/config.json
     };
   }
 }
+```
+
+### 5. 环境变量替换
+
+在配置中使用环境变量：
+
+```json
+{
+  "baseUrl": "$API_BASE_URL",
+  "requests": [
+    {
+      "name": "获取用户",
+      "url": "/users/${USER_ID}",
+      "headers": {
+        "Authorization": "Bearer $API_TOKEN"
+      }
+    }
+  ]
+}
+```
+
+运行前设置环境变量：
+
+```bash
+export API_BASE_URL="https://api.example.com"
+export USER_ID="123"
+export API_TOKEN="your-token"
+api-test run
+```
+
+### 6. 数据提取和传递
+
+从前置测试提取数据，传递给后续测试：
+
+```json
+{
+  "requests": [
+    {
+      "name": "创建用户",
+      "method": "POST",
+      "url": "/users",
+      "data": { "name": "John" },
+      "extract": [
+        {
+          "name": "userId",
+          "path": "data.id"
+        }
+      ]
+    },
+    {
+      "name": "获取用户详情",
+      "method": "GET",
+      "url": "/users/$userId",
+      "expectStatus": 200
+    }
+  ]
+}
+```
+
+### 7. 重试机制
+
+配置重试策略：
+
+```json
+{
+  "requests": [
+    {
+      "name": "可能失败的请求",
+      "url": "/unstable",
+      "retry": {
+        "maxRetries": 3,
+        "delay": 1000,
+        "backoffMultiplier": 2
+      }
+    }
+  ]
+}
+```
+
+- `maxRetries`: 最大重试次数
+- `delay`: 初始延迟（毫秒）
+- `backoffMultiplier`: 退避倍数（每次重试延迟 = delay * backoffMultiplier^n）
+
+### 8. 生成测试报告
+
+生成 HTML 报告：
+
+```bash
+api-test run --report html --output report.html
+```
+
+生成 JUnit 报告（CI/CD 集成）：
+
+```bash
+api-test run --report junit --output results.xml
+```
+
+生成 JSON 报告：
+
+```bash
+api-test run --report json --output results.json
 ```
 
 ## 💡 使用场景

@@ -1,7 +1,7 @@
 {
   "name": "@raphaellcs/api-tester",
-  "version": "1.0.0",
-  "description": "API 测试工具 - 简单的 HTTP 请求测试和验证",
+  "version": "2.0.0",
+  "description": "API 测试工具 - 环境变量、数据提取、测试报告",
   "main": "src/index.js",
   "bin": {
     "api-test": "./bin/cli.js"
