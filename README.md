@@ -1,4 +1,7 @@
 # @claw-dev/api-tester
+[![npm](https://img.shields.io/npm/v/@raphaellcs/api-tester)](https://www.npmjs.com/package/@raphaellcs/api-tester)
+[![downloads](https://img.shields.io/npm/dm/@raphaellcs/api-tester)](https://www.npmjs.com/package/@raphaellcs/api-tester)
+[![license](https://img.shields.io/npm/l/@raphaellcs/api-tester)](https://www.npmjs.com/package/@raphaellcs/api-tester)
 
 > API 测试工具 - 简单的 HTTP 请求测试和验证
 
