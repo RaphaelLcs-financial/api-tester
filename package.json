@@ -1,0 +1,29 @@
+{
+  "name": "@claw-dev/api-tester",
+  "version": "1.0.0",
+  "description": "API 测试工具 - 简单的 HTTP 请求测试和验证",
+  "main": "src/index.js",
+  "bin": {
+    "api-test": "./bin/cli.js"
+  },
+  "scripts": {
+    "test": "node src/index.js test"
+  },
+  "keywords": [
+    "api",
+    "testing",
+    "http",
+    "rest",
+    "integration"
+  ],
+  "author": "梦心",
+  "license": "MIT",
+  "dependencies": {
+    "commander": "^12.1.0",
+    "chalk": "^4.1.2",
+    "axios": "^1.6.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

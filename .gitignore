@@ -1,0 +1,4 @@
+node_modules/
+*.log
+api-tests.json
+.DS_Store
